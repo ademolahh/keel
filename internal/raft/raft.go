@@ -467,6 +467,7 @@ func (r *Raft) Snapshot() {
 		return
 	}
 
+	term := r.termAt(index)
 	r.mu.Unlock()
 
 	data, err := r.stateMachine.Snapshot()
@@ -474,15 +475,6 @@ func (r *Raft) Snapshot() {
 		r.log.Error("snapshot failed", "index", index, "err", err)
 		return
 	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if r.pendingSnapshot != nil || index <= r.lastIncludedIndex {
-		return
-	}
-
-	term := r.termAt(index)
 
 	snapshot := &proto.Snapshot{LastIncludedIndex: index, LastIncludedTerm: term, Data: data}
 
@@ -492,7 +484,20 @@ func (r *Raft) Snapshot() {
 		return
 	}
 
-	if err := r.persister.SaveSnapshot(saved); err != nil {
+	staged, err := r.persister.StageSnapshot(saved)
+	if err != nil {
+		panic(fmt.Sprintf("persist: %v", err))
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.pendingSnapshot != nil || index <= r.lastIncludedIndex {
+		staged.Discard()
+		return
+	}
+
+	if err := staged.Commit(); err != nil {
 		panic(fmt.Sprintf("persist: %v", err))
 	}
 

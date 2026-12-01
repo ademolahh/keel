@@ -1896,6 +1896,20 @@ func (p *memoryPersister) SaveSnapshot(data []byte) error {
 	return nil
 }
 
+func (p *memoryPersister) StageSnapshot(data []byte) (StagedSnapshot, error) {
+	return memoryStaged{commit: func() error { return p.SaveSnapshot(data) }}, nil
+}
+
+type memoryStaged struct {
+	commit func() error
+}
+
+func (s memoryStaged) Commit() error {
+	return s.commit()
+}
+
+func (memoryStaged) Discard() {}
+
 func (p *memoryPersister) Sync() error {
 	return nil
 }

@@ -26,9 +26,22 @@ type Persister interface {
 
 	SaveSnapshot(data []byte) error
 
+	// StageSnapshot writes data durably without replacing the current
+	// snapshot, so the slow part can run without holding the Raft lock.
+	StageSnapshot(data []byte) (StagedSnapshot, error)
+
 	LoadSnapshot() ([]byte, error)
 
 	Sync() error
+}
+
+// StagedSnapshot is a snapshot on disk that is not the current one yet.
+type StagedSnapshot interface {
+	// Commit makes it the current snapshot.
+	Commit() error
+
+	// Discard drops it.
+	Discard()
 }
 
 type FilePersister struct {
@@ -65,6 +78,18 @@ func OpenFilePersister(dir, snapshotDir string) (*FilePersister, error) {
 
 	if _, err := p.readLog(); err != nil {
 		return nil, err
+	}
+
+	// a crash between staging and committing leaves a staged file behind
+	stale, err := filepath.Glob(p.snapshotPath + ".*" + stagedSuffix)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, path := range stale {
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := p.openLog(); err != nil {
@@ -107,6 +132,56 @@ func (p *FilePersister) SaveState(term uint64, votedFor *uint64) error {
 
 func (p *FilePersister) SaveSnapshot(data []byte) error {
 	return writeAtomic(p.snapshotPath, data)
+}
+
+const stagedSuffix = ".stage"
+
+func (p *FilePersister) StageSnapshot(data []byte) (StagedSnapshot, error) {
+	dir, name := filepath.Split(p.snapshotPath)
+
+	f, err := os.CreateTemp(dir, name+".*"+stagedSuffix)
+	if err != nil {
+		return nil, err
+	}
+
+	staged := &stagedFile{tmp: f.Name(), path: p.snapshotPath}
+
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		staged.Discard()
+		return nil, err
+	}
+
+	if err := f.Sync(); err != nil {
+		f.Close()
+		staged.Discard()
+		return nil, err
+	}
+
+	if err := f.Close(); err != nil {
+		staged.Discard()
+		return nil, err
+	}
+
+	return staged, nil
+}
+
+type stagedFile struct {
+	tmp  string
+	path string
+}
+
+func (s *stagedFile) Commit() error {
+	if err := os.Rename(s.tmp, s.path); err != nil {
+		return err
+	}
+
+	return syncDir(s.path)
+}
+
+func (s *stagedFile) Discard() {
+	// best effort: a file left behind is removed on the next open
+	_ = os.Remove(s.tmp)
 }
 
 func (p *FilePersister) LoadSnapshot() ([]byte, error) {

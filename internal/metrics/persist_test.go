@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/ademolahh/keel/internal/raft"
 	"github.com/ademolahh/keel/proto"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
@@ -92,6 +93,20 @@ func (p *stubPersister) Load() (*proto.PersistentState, error) {
 func (p *stubPersister) SaveSnapshot([]byte) error {
 	return p.err
 }
+
+func (p *stubPersister) StageSnapshot([]byte) (raft.StagedSnapshot, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+
+	return stubStaged{}, nil
+}
+
+type stubStaged struct{}
+
+func (stubStaged) Commit() error { return nil }
+
+func (stubStaged) Discard() {}
 
 func (p *stubPersister) ResetLog(base uint64, entries []*proto.LogEntry) error {
 	if p.err != nil {

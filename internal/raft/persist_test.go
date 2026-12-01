@@ -154,6 +154,65 @@ func TestFilePersister(t *testing.T) {
 		}
 	})
 
+	t.Run("keeps the current snapshot until a staged one is committed", func(t *testing.T) {
+		dir := t.TempDir()
+		p := openPersister(t, dir, dir)
+		older := &proto.Snapshot{LastIncludedIndex: 5, LastIncludedTerm: 3, Data: []byte("older")}
+		newer := &proto.Snapshot{LastIncludedIndex: 9, LastIncludedTerm: 4, Data: []byte("newer")}
+		p.SaveSnapshot(snapshotBytes(t, older))
+
+		staged, err := p.StageSnapshot(snapshotBytes(t, newer))
+		if err != nil {
+			t.Fatalf("stage snapshot: %v", err)
+		}
+
+		if got := readSnapshot(t, dir); !protobuf.Equal(got, older) {
+			t.Errorf("snapshot before commit: expected %v, got %v", older, got)
+		}
+
+		if err := staged.Commit(); err != nil {
+			t.Fatalf("commit snapshot: %v", err)
+		}
+
+		if got := readSnapshot(t, dir); !protobuf.Equal(got, newer) {
+			t.Errorf("snapshot after commit: expected %v, got %v", newer, got)
+		}
+
+		assertNoStaged(t, dir)
+	})
+
+	t.Run("discards a staged snapshot", func(t *testing.T) {
+		dir := t.TempDir()
+		p := openPersister(t, dir, dir)
+		want := &proto.Snapshot{LastIncludedIndex: 5, LastIncludedTerm: 3, Data: []byte("current")}
+		p.SaveSnapshot(snapshotBytes(t, want))
+
+		staged, err := p.StageSnapshot(snapshotBytes(t, &proto.Snapshot{LastIncludedIndex: 9, LastIncludedTerm: 4}))
+		if err != nil {
+			t.Fatalf("stage snapshot: %v", err)
+		}
+		staged.Discard()
+
+		if got := readSnapshot(t, dir); !protobuf.Equal(got, want) {
+			t.Errorf("snapshot: expected %v, got %v", want, got)
+		}
+
+		assertNoStaged(t, dir)
+	})
+
+	t.Run("removes staged snapshots left by a crash", func(t *testing.T) {
+		dir := t.TempDir()
+		p := openPersister(t, dir, dir)
+
+		if _, err := p.StageSnapshot([]byte("never committed")); err != nil {
+			t.Fatalf("stage snapshot: %v", err)
+		}
+
+		openPersister(t, dir, dir)
+
+		assertNoStaged(t, dir)
+	})
+
 	t.Run("syncs safely while the log is rewritten", func(t *testing.T) {
 		dir := t.TempDir()
 		p := openPersister(t, dir, dir)
@@ -387,6 +446,10 @@ func (failingPersister) SaveSnapshot([]byte) error {
 	return errors.New("disk full")
 }
 
+func (failingPersister) StageSnapshot([]byte) (StagedSnapshot, error) {
+	return nil, errors.New("disk full")
+}
+
 func (failingPersister) ResetLog(uint64, []*proto.LogEntry) error {
 	return errors.New("disk full")
 }
@@ -397,6 +460,19 @@ func (failingPersister) Sync() error {
 
 func (failingPersister) LoadSnapshot() ([]byte, error) {
 	return nil, errors.New("disk unreadable")
+}
+
+func assertNoStaged(t *testing.T, dir string) {
+	t.Helper()
+
+	staged, err := filepath.Glob(filepath.Join(dir, "raft.snapshot.*"+stagedSuffix))
+	if err != nil {
+		t.Fatalf("list staged snapshots: %v", err)
+	}
+
+	if len(staged) != 0 {
+		t.Errorf("staged snapshots: expected none, got %v", staged)
+	}
 }
 
 func openPersister(t *testing.T, dir, snapshotDir string) *FilePersister {
