@@ -1,0 +1,22 @@
+services:
+  raft:
+    image: "${IMAGE:?Set the ECR image URI}"
+    restart: always
+    user: "0:0"
+    environment:
+      ID: "${ID:?Set the node ID}"
+      PEERS: "${PEERS:?Set the full peer list}"
+      DATA_DIR: /data
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      SNAPSHOT_THRESHOLD: "${SNAPSHOT_THRESHOLD:-4194304}"
+    volumes:
+      - /data:/data
+    ports:
+      - "7000:7000"
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "/keel", "healthcheck", "/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
