@@ -12,7 +12,7 @@ resource "aws_instance" "node" {
   count = var.node_count
 
   ami                         = data.aws_ssm_parameter.ubuntu_2404_ami.value
-  instance_type               = "t2.medium"
+  instance_type               = "c7i.large"
   key_name                    = aws_key_pair.keel.key_name
   subnet_id                   = element(module.vpc.public_subnets, count.index)
   associate_public_ip_address = true

@@ -33,7 +33,7 @@ resource "aws_vpc_security_group_egress_rule" "load_test_https" {
 
 resource "aws_instance" "load_test" {
   ami                         = data.aws_ssm_parameter.ubuntu_2404_ami.value
-  instance_type               = "t2.micro"
+  instance_type               = "c7i.large"
   key_name                    = aws_key_pair.keel.key_name
   subnet_id                   = module.vpc.public_subnets[0]
   associate_public_ip_address = true
