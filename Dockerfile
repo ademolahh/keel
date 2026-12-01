@@ -2,6 +2,8 @@ ARG GO_VERSION=1.27.3
 ARG ALPINE_VERSION=3.23
 
 FROM --platform=${BUILDPLATFORM} golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS base
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /src
 ENV CGO_ENABLED=0
@@ -10,7 +12,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download && go mod verify
 
 COPY . .
-RUN go build -trimpath -ldflags="-s -w" -o /keel ./cmd/keel
+RUN GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /keel ./cmd/keel
 
 RUN mkdir -p /data/persist /data/snapshot
 
