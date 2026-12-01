@@ -2,13 +2,11 @@ import http from "k6/http";
 import { check, fail, sleep } from "k6";
 import { Rate, Trend } from "k6/metrics";
 
-const NODES = [
-  "http://raft-1:8080",
-  "http://raft-2:8080",
-  "http://raft-3:8080",
-  "http://raft-4:8080",
-  "http://raft-5:8080",
-];
+const loadBalancerUrl = open("./.env").match(/^LOAD_BALANCER_URL=(\S+)$/m)?.[1];
+if (!loadBalancerUrl) {
+  throw new Error("Set LOAD_BALANCER_URL in scripts/.env");
+}
+const NODES = [loadBalancerUrl.replace(/\/+$/, "")];
 
 const FAILOVER = __ENV.FAILOVER === "1";
 
@@ -17,24 +15,26 @@ const opFailed = new Rate("op_failed");
 const TIMEOUT = "3s";
 const opDuration = new Trend("op_duration", true);
 
+// each VU cycles through its own keys, so a get never races another VU's set
+const KEYS_PER_VU = 100;
+const PADDING = "x".repeat(256);
+
 export const options = {
   scenarios: {
     heavy: {
       executor: "ramping-arrival-rate",
-      startRate: 200,
+      startRate: 500,
       timeUnit: "1s",
-      preAllocatedVUs: 200,
-      maxVUs: 1000,
+      preAllocatedVUs: 500,
+      maxVUs: 2000,
       stages: [
-        { duration: "10s", target: 500 },
-        { duration: "20s", target: 500 },
-        { duration: "10s", target: 1000 },
-        { duration: "20s", target: 1000 },
-        { duration: "10s", target: 1500 },
-        { duration: "20s", target: 1500 },
-        { duration: "10s", target: 2000 },
-        { duration: "20s", target: 2000 },
-        { duration: "10s", target: 0 },
+        { duration: "30s", target: 2000 },
+        { duration: "60s", target: 2000 },
+        { duration: "30s", target: 3000 },
+        { duration: "60s", target: 3000 },
+        { duration: "30s", target: 4000 },
+        { duration: "60s", target: 4000 },
+        { duration: "30s", target: 0 },
       ],
     },
   },
@@ -83,8 +83,8 @@ function send(name, request) {
 }
 
 export default function ({ runId }) {
-  const key = `k6-${__VU}`;
-  const value = `${__ITER}`;
+  const key = `k6-${__VU}-${__ITER % KEYS_PER_VU}`;
+  const value = `${__ITER}-${PADDING}`;
 
   const write = {
     key,
