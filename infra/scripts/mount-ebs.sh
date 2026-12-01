@@ -4,13 +4,40 @@ set -euo pipefail
 MOUNT_POINT=/data
 DEVICE=""
 
-for i in {1..30}; do
+ROOT_SOURCE=$(findmnt -no SOURCE /)
+ROOT_PARENT=$(lsblk -no PKNAME "$ROOT_SOURCE" | head -n1)
+if [ -n "$ROOT_PARENT" ]; then
+  ROOT_DISK=/dev/$ROOT_PARENT
+else
+  ROOT_DISK=$(readlink -f "$ROOT_SOURCE")
+fi
+
+find_device() {
+
   for candidate in /dev/xvdf /dev/sdf; do
     if [ -b "$candidate" ]; then
-      DEVICE="$candidate"
-      break
+      echo "$candidate"
+      return
     fi
   done
+
+  for link in /dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_*; do
+    [ -e "$link" ] || continue
+    [[ "$link" == *-part* ]] && continue
+
+    local disk
+    disk=$(readlink -f "$link")
+    if [ -b "$disk" ] && [ "$disk" != "$ROOT_DISK" ]; then
+      echo "$disk"
+      return
+    fi
+  done
+
+  return 0
+}
+
+for i in {1..30}; do
+  DEVICE=$(find_device)
   [ -n "$DEVICE" ] && break
   sleep 2
 done
